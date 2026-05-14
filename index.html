@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#080808" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Store Tasks — MWT</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📝</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body, #root { height: 100%; background: #080808; }
+    body { font-family: 'IBM Plex Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="text/babel" data-type="module">
+// Store Task Tracker — Chain → Store → Tasks
+// AquaField companion tool · McMillan Water Treatment
+// No ?. or ?? operators — Android Chrome compatible
+
+
+var useState = React.useState;
+var useEffect = React.useEffect;
+var useRef = React.useRef;
+
+var C = {
+  bg: "#080808",
+  card: "#111111",
+  border: "#1e1e1e",
+  cyan: "#0ea5e9",
+  cyanDim: "#0c3049",
+  green: "#22c55e",
+  greenDim: "#061a0e",
+  red: "#ef4444",
+  redDim: "#1a0606",
+  yellow: "#eab308",
+  yellowDim: "#1a1506",
+  orange: "#f97316",
+  orangeDim: "#1a0f06",
+  text: "#e8e8e8",
+  soft: "#777777",
+  muted: "#444444"
+};
+
+var STORAGE_KEY = "mwt_store_tasks_v1";
+
+function loadData() {
+  try {
+    var raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { chains: [] };
+}
+
+function saveData(data) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+}
+
+function uid() {
+  return "id_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6);
+}
+
+function todayStr() {
+  var d = new Date();
+  var mo = String(d.getMonth() + 1).padStart(2, "0");
+  var dy = String(d.getDate()).padStart(2, "0");
+  return mo + "/" + dy + "/" + d.getFullYear();
+}
+
+// ─── Export helper ───
+function downloadJSON(data, filename) {
+  var json = JSON.stringify(data, null, 2);
+  var blob = new Blob([json], { type: "application/json" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function exportFilename(label) {
+  var d = new Date();
+  var y = d.getFullYear();
+  var mo = String(d.getMonth() + 1).padStart(2, "0");
+  var dy = String(d.getDate()).padStart(2, "0");
+  var safe = label.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_");
+  return "MWT_Tasks_" + safe + "_" + y + "-" + mo + "-" + dy + ".json";
+}
+
+// ─── Toast ───
+function Toast(props) {
+  if (!props.msg) return null;
+  return React.createElement("div", {
+    style: {
+      position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",
+      background: C.cyan, color: "#000", padding: "10px 20px", borderRadius: 8,
+      fontSize: 13, fontWeight: 600, fontFamily: "'IBM Plex Sans',sans-serif",
+      zIndex: 9999, boxShadow: "0 4px 20px rgba(14,165,233,0.3)",
+      animation: "fadeIn 0.2s ease", maxWidth: "90%", textAlign: "center"
+    }
+  }, props.msg);
+}
+
+// ─── Modal ───
+function Modal(props) {
+  if (!props.data) return null;
+  return React.createElement("div", {
+    style: {
+      position: "fixed", top: 0, left: 0, right: 0, bottom: 0,
+      background: "rgba(0,0,0,0.85)", zIndex: 300, display: "flex",
+      alignItems: "center", justifyContent: "center", padding: 24
+    },
+    onClick: props.onCancel
+  },
+    React.createElement("div", {
+      style: {
+        background: C.card, border: "1px solid " + C.border, borderRadius: 12,
+        padding: 24, maxWidth: 340, width: "100%"
+      },
+      onClick: function(e) { e.stopPropagation(); }
+    },
+      React.createElement("div", {
+        style: { fontSize: 16, fontWeight: 700, marginBottom: 8, color: props.data.titleColor || C.text }
+      }, props.data.title),
+      React.createElement("div", {
+        style: { fontSize: 14, color: C.soft, marginBottom: 20, lineHeight: 1.6 }
+      }, props.data.message),
+      React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+        (props.data.buttons || []).map(function(btn, i) {
+          return React.createElement("button", {
+            key: i,
+            style: {
+              width: "100%", padding: "12px", borderRadius: 8, fontSize: 13,
+              fontWeight: 600, cursor: "pointer", fontFamily: "'IBM Plex Sans',sans-serif",
+              background: btn.bg || C.card, border: "1px solid " + (btn.borderColor || C.border),
+              color: btn.color || C.text
+            },
+            onClick: btn.onClick
+          }, btn.label);
+        })
+      )
+    )
+  );
+}
+
+// ─── Shared Styles ───
+var S = {
+  input: {
+    width: "100%", background: C.bg, border: "1px solid " + C.border,
+    borderRadius: 8, padding: "12px 14px", fontSize: 15, color: C.text,
+    fontFamily: "'IBM Plex Sans',sans-serif", outline: "none", boxSizing: "border-box"
+  },
+  textarea: {
+    width: "100%", background: C.bg, border: "1px solid " + C.border,
+    borderRadius: 8, padding: "12px 14px", fontSize: 14, color: C.text,
+    fontFamily: "'IBM Plex Sans',sans-serif", outline: "none",
+    boxSizing: "border-box", minHeight: 80, resize: "vertical"
+  },
+  label: {
+    fontSize: 11, fontWeight: 700, color: C.soft, letterSpacing: "0.8px",
+    fontFamily: "'IBM Plex Mono',monospace", marginBottom: 6, display: "block",
+    textTransform: "uppercase"
+  },
+  backBtn: {
+    background: "none", border: "none", color: C.cyan, fontSize: 14,
+    fontFamily: "'IBM Plex Sans',sans-serif", fontWeight: 600,
+    cursor: "pointer", padding: "0", marginBottom: 12
+  },
+  primaryBtn: {
+    width: "100%", background: C.cyan, border: "none", borderRadius: 8,
+    padding: "14px", fontSize: 15, fontWeight: 700, color: "#000",
+    fontFamily: "'IBM Plex Sans',sans-serif", cursor: "pointer"
+  },
+  fab: {
+    position: "fixed", bottom: 24, right: 24, width: 56, height: 56,
+    borderRadius: "50%", background: C.cyan, border: "none", color: "#000",
+    fontSize: 28, fontWeight: 700, cursor: "pointer",
+    boxShadow: "0 4px 20px rgba(14,165,233,0.4)", display: "flex",
+    alignItems: "center", justifyContent: "center", zIndex: 200,
+    fontFamily: "'IBM Plex Sans',sans-serif"
+  },
+  badge: function(color, bg) {
+    return {
+      display: "inline-block", background: bg, color: color,
+      fontSize: 10, fontWeight: 700, fontFamily: "'IBM Plex Mono',monospace",
+      padding: "3px 8px", borderRadius: 4, letterSpacing: "0.5px"
+    };
+  },
+  emptyState: { textAlign: "center", padding: "50px 32px", color: C.muted },
+  deleteSmall: {
+    background: C.redDim, border: "1px solid " + C.red + "33",
+    borderRadius: 6, padding: "5px 10px", fontSize: 11,
+    fontWeight: 600, color: C.red, cursor: "pointer",
+    fontFamily: "'IBM Plex Mono',monospace"
+  },
+  editSmall: {
+    background: C.cyanDim, border: "1px solid " + C.cyan + "33",
+    borderRadius: 6, padding: "5px 10px", fontSize: 11,
+    fontWeight: 600, color: C.cyan, cursor: "pointer",
+    fontFamily: "'IBM Plex Mono',monospace"
+  },
+  exportSmall: {
+    background: C.greenDim, border: "1px solid " + C.green + "33",
+    borderRadius: 6, padding: "5px 10px", fontSize: 11,
+    fontWeight: 600, color: C.green, cursor: "pointer",
+    fontFamily: "'IBM Plex Mono',monospace"
+  },
+  toolBtn: {
+    background: C.card, border: "1px solid " + C.border,
+    borderRadius: 8, padding: "10px 14px", fontSize: 13,
+    fontWeight: 600, cursor: "pointer", fontFamily: "'IBM Plex Sans',sans-serif",
+    display: "flex", alignItems: "center", gap: 8, width: "100%"
+  }
+};
+
+var PRIORITY = {
+  urgent: { label: "Urgent", color: C.red, bg: C.redDim, border: C.red + "33" },
+  normal: { label: "Non-Urgent", color: C.yellow, bg: C.yellowDim, border: C.yellow + "33" }
+};
+
+// ─── Main App ───
+function StoreTaskTracker() {
+  var _d = loadData();
+  var _chains = useState(_d.chains);
+  var chains = _chains[0];
+  var setChains = _chains[1];
+
+  var _view = useState("chains");
+  var view = _view[0];
+  var setView = _view[1];
+
+  var _activeChain = useState(null);
+  var activeChain = _activeChain[0];
+  var setActiveChain = _activeChain[1];
+
+  var _activeStore = useState(null);
+  var activeStore = _activeStore[0];
+  var setActiveStore = _activeStore[1];
+
+  var _editTask = useState(null);
+  var editTask = _editTask[0];
+  var setEditTask = _editTask[1];
+
+  var _chainName = useState("");
+  var chainName = _chainName[0];
+  var setChainName = _chainName[1];
+
+  var _storeName = useState("");
+  var storeName = _storeName[0];
+  var setStoreName = _storeName[1];
+
+  var _taskDesc = useState("");
+  var taskDesc = _taskDesc[0];
+  var setTaskDesc = _taskDesc[1];
+
+  var _taskPriority = useState("normal");
+  var taskPriority = _taskPriority[0];
+  var setTaskPriority = _taskPriority[1];
+
+  var _toast = useState("");
+  var toast = _toast[0];
+  var setToast = _toast[1];
+
+  var _search = useState("");
+  var search = _search[0];
+  var setSearch = _search[1];
+
+  var _modal = useState(null);
+  var modal = _modal[0];
+  var setModal = _modal[1];
+
+  var _showCompleted = useState(false);
+  var showCompleted = _showCompleted[0];
+  var setShowCompleted = _showCompleted[1];
+
+  var toastRef = useRef(null);
+  var fileInputRef = useRef(null);
+
+  function showToast(msg) {
+    setToast(msg);
+    if (toastRef.current) clearTimeout(toastRef.current);
+    toastRef.current = setTimeout(function() { setToast(""); }, 2500);
+  }
+
+  useEffect(function() {
+    saveData({ chains: chains });
+  }, [chains]);
+
+  // ─── Finders ───
+  function findChain(chainId) {
+    for (var i = 0; i < chains.length; i++) {
+      if (chains[i].id === chainId) return chains[i];
+    }
+    return null;
+  }
+
+  function findStore(chainId, storeId) {
+    var chain = findChain(chainId);
+    if (!chain) return null;
+    for (var i = 0; i < chain.stores.length; i++) {
+      if (chain.stores[i].id === storeId) return chain.stores[i];
+    }
+    return null;
+  }
+
+  // ─── Counters ───
+  function countTasks(chain) {
+    var n = 0;
+    for (var i = 0; i < chain.stores.length; i++) n += chain.stores[i].tasks.length;
+    return n;
+  }
+
+  function countActive(tasks) {
+    var n = 0;
+    for (var i = 0; i < tasks.length; i++) { if (!tasks[i].done) n++; }
+    return n;
+  }
+
+  function countUrgent(tasks) {
+    var n = 0;
+    for (var i = 0; i < tasks.length; i++) { if (!tasks[i].done && tasks[i].priority === "urgent") n++; }
+    return n;
+  }
+
+  function totalStores() {
+    var n = 0;
+    for (var i = 0; i < chains.length; i++) n += chains[i].stores.length;
+    return n;
+  }
+
+  function totalActiveTasks() {
+    var n = 0;
+    for (var i = 0; i < chains.length; i++) {
+      for (var j = 0; j < chains[i].stores.length; j++) {
+        var tasks = chains[i].stores[j].tasks;
+        for (var k = 0; k < tasks.length; k++) { if (!tasks[k].done) n++; }
+      }
+    }
+    return n;
+  }
+
+  function totalUrgentTasks() {
+    var n = 0;
+    for (var i = 0; i < chains.length; i++) {
+      for (var j = 0; j < chains[i].stores.length; j++) {
+        var tasks = chains[i].stores[j].tasks;
+        for (var k = 0; k < tasks.length; k++) { if (!tasks[k].done && tasks[k].priority === "urgent") n++; }
+      }
+    }
+    return n;
+  }
+
+  function chainActiveCount(chain) {
+    var n = 0;
+    for (var i = 0; i < chain.stores.length; i++) {
+      var tasks = chain.stores[i].tasks;
+      for (var j = 0; j < tasks.length; j++) { if (!tasks[j].done) n++; }
+    }
+    return n;
+  }
+
+  function chainUrgentCount(chain) {
+    var n = 0;
+    for (var i = 0; i < chain.stores.length; i++) {
+      var tasks = chain.stores[i].tasks;
+      for (var j = 0; j < tasks.length; j++) { if (!tasks[j].done && tasks[j].priority === "urgent") n++; }
+    }
+    return n;
+  }
+
+  // ═══════════════════════════════════════════════════
+  // EXPORT
+  // ═══════════════════════════════════════════════════
+  function exportAll() {
+    var payload = { _type: "store_tasks_export", _level: "all", _exportedAt: new Date().toISOString(), _version: 1, chains: chains };
+    downloadJSON(payload, exportFilename("All"));
+    showToast("Exported all " + chains.length + " chains");
+  }
+
+  function exportChain(chainId) {
+    var chain = findChain(chainId);
+    if (!chain) return;
+    var payload = { _type: "store_tasks_export", _level: "chain", _exportedAt: new Date().toISOString(), _version: 1, chain: chain };
+    downloadJSON(payload, exportFilename(chain.name));
+    showToast("Exported " + chain.name);
+  }
+
+  function exportStore(chainId, storeId) {
+    var chain = findChain(chainId);
+    var store = chain ? findStore(chainId, storeId) : null;
+    if (!chain || !store) return;
+    var payload = { _type: "store_tasks_export", _level: "store", _exportedAt: new Date().toISOString(), _version: 1, chainName: chain.name, store: store };
+    downloadJSON(payload, exportFilename(chain.name + "_" + store.name));
+    showToast("Exported #" + store.name);
+  }
+
+  // ═══════════════════════════════════════════════════
+  // IMPORT
+  // ═══════════════════════════════════════════════════
+  function triggerImport() {
+    if (fileInputRef.current) { fileInputRef.current.value = ""; fileInputRef.current.click(); }
+  }
+
+  function handleImportFile(e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+      try {
+        var data = JSON.parse(ev.target.result);
+        if (!data._type || data._type !== "store_tasks_export") {
+          showToast("Not a valid Store Tasks file");
+          return;
+        }
+        processImport(data);
+      } catch (err) {
+        showToast("Error reading file");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function processImport(data) {
+    var level = data._level;
+    if (level === "all") {
+      var incoming = data.chains || [];
+      if (incoming.length === 0) { showToast("File is empty"); return; }
+      showMergeModal(
+        "Import " + incoming.length + " chains?",
+        "This file contains " + incoming.length + " chain" + (incoming.length === 1 ? "" : "s") + ".",
+        function() { mergeAllChains(incoming); setModal(null); },
+        function() { setChains(assignNewIds(incoming)); setModal(null); showToast("Replaced with imported data"); }
+      );
+    } else if (level === "chain") {
+      var chain = data.chain;
+      if (!chain) { showToast("Invalid data"); return; }
+      var existing = findChainByName(chain.name);
+      if (existing) {
+        showMergeModal(chain.name + " already exists", "Merge new tasks or replace?",
+          function() { mergeChainInto(existing.id, chain); setModal(null); },
+          function() { replaceChain(existing.id, chain); setModal(null); }
+        );
+      } else {
+        setChains(function(prev) { return prev.concat([assignNewIdsToChain(chain)]); });
+        showToast("Added " + chain.name);
+      }
+    } else if (level === "store") {
+      var chainName2 = data.chainName;
+      var store = data.store;
+      if (!store) { showToast("Invalid data"); return; }
+      var parentChain = findChainByName(chainName2);
+      if (!parentChain) {
+        var newC = { id: uid(), name: chainName2, stores: [assignNewIdsToStore(store)] };
+        setChains(function(prev) { return prev.concat([newC]); });
+        showToast("Created " + chainName2 + " + #" + store.name);
+      } else {
+        var existingStore = findStoreByName(parentChain.id, store.name);
+        if (existingStore) {
+          showMergeModal("#" + store.name + " exists", "Merge tasks or replace?",
+            function() { mergeStoreInto(parentChain.id, existingStore.id, store); setModal(null); },
+            function() { replaceStore(parentChain.id, existingStore.id, store); setModal(null); }
+          );
+        } else {
+          addStoreToChain(parentChain.id, store);
+          showToast("Added #" + store.name + " to " + chainName2);
+        }
+      }
+    }
+  }
+
+  // ─── Import helpers ───
+  function findChainByName(name) {
+    var lower = name.toLowerCase();
+    for (var i = 0; i < chains.length; i++) { if (chains[i].name.toLowerCase() === lower) return chains[i]; }
+    return null;
+  }
+
+  function findStoreByName(chainId, sName) {
+    var chain = findChain(chainId);
+    if (!chain) return null;
+    var lower = sName.toLowerCase();
+    for (var i = 0; i < chain.stores.length; i++) { if (chain.stores[i].name.toLowerCase() === lower) return chain.stores[i]; }
+    return null;
+  }
+
+  function assignNewIds(chainsArr) { return chainsArr.map(function(c) { return assignNewIdsToChain(c); }); }
+
+  function assignNewIdsToChain(chain) {
+    return { id: uid(), name: chain.name, stores: chain.stores.map(function(s) { return assignNewIdsToStore(s); }) };
+  }
+
+  function assignNewIdsToStore(store) {
+    return { id: uid(), name: store.name, tasks: store.tasks.map(function(t) { return Object.assign({}, t, { id: uid() }); }) };
+  }
+
+  function mergeAllChains(incoming) {
+    setChains(function(prev) {
+      var result = prev.slice();
+      for (var i = 0; i < incoming.length; i++) {
+        var inc = incoming[i];
+        var existing = null;
+        var lower = inc.name.toLowerCase();
+        for (var j = 0; j < result.length; j++) { if (result[j].name.toLowerCase() === lower) { existing = result[j]; break; } }
+        if (existing) {
+          var merged = mergeStoreArrays(existing.stores, inc.stores);
+          result = result.map(function(c) { return c.id === existing.id ? Object.assign({}, c, { stores: merged }) : c; });
+        } else {
+          result.push(assignNewIdsToChain(inc));
+        }
+      }
+      return result;
+    });
+    showToast("Import merged");
+  }
+
+  function mergeStoreArrays(existing, incoming) {
+    var result = existing.slice();
+    for (var i = 0; i < incoming.length; i++) {
+      var inc = incoming[i];
+      var found = false;
+      var lower = inc.name.toLowerCase();
+      for (var j = 0; j < result.length; j++) {
+        if (result[j].name.toLowerCase() === lower) {
+          var mergedTasks = mergeTaskArrays(result[j].tasks, inc.tasks);
+          result[j] = Object.assign({}, result[j], { tasks: mergedTasks });
+          found = true; break;
+        }
+      }
+      if (!found) result.push(assignNewIdsToStore(inc));
+    }
+    return result;
+  }
+
+  function mergeTaskArrays(existing, incoming) {
+    var result = existing.slice();
+    for (var i = 0; i < incoming.length; i++) {
+      var inc = incoming[i];
+      var found = false;
+      var lower = inc.description.toLowerCase();
+      for (var j = 0; j < result.length; j++) { if (result[j].description.toLowerCase() === lower) { found = true; break; } }
+      if (!found) result.push(Object.assign({}, inc, { id: uid() }));
+    }
+    return result;
+  }
+
+  function mergeChainInto(existingId, imported) {
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === existingId) return Object.assign({}, c, { stores: mergeStoreArrays(c.stores, imported.stores) });
+        return c;
+      });
+    });
+    showToast("Merged into " + imported.name);
+  }
+
+  function replaceChain(existingId, imported) {
+    var nc = assignNewIdsToChain(imported); nc.id = existingId;
+    setChains(function(prev) { return prev.map(function(c) { return c.id === existingId ? nc : c; }); });
+    showToast("Replaced " + imported.name);
+  }
+
+  function addStoreToChain(chainId, store) {
+    var ns = assignNewIdsToStore(store);
+    setChains(function(prev) {
+      return prev.map(function(c) { return c.id === chainId ? Object.assign({}, c, { stores: c.stores.concat([ns]) }) : c; });
+    });
+  }
+
+  function mergeStoreInto(chainId, existingStoreId, imported) {
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === chainId) {
+          return Object.assign({}, c, {
+            stores: c.stores.map(function(s) {
+              if (s.id === existingStoreId) return Object.assign({}, s, { tasks: mergeTaskArrays(s.tasks, imported.tasks) });
+              return s;
+            })
+          });
+        }
+        return c;
+      });
+    });
+    showToast("Merged tasks into #" + imported.name);
+  }
+
+  function replaceStore(chainId, existingStoreId, imported) {
+    var ns = assignNewIdsToStore(imported); ns.id = existingStoreId;
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === chainId) return Object.assign({}, c, { stores: c.stores.map(function(s) { return s.id === existingStoreId ? ns : s; }) });
+        return c;
+      });
+    });
+    showToast("Replaced #" + imported.name);
+  }
+
+  function showMergeModal(title, message, onMerge, onReplace) {
+    setModal({
+      title: title, titleColor: C.orange, message: message,
+      buttons: [
+        { label: "⊕ Merge — add new, keep existing", bg: C.greenDim, borderColor: C.green + "33", color: C.green, onClick: onMerge },
+        { label: "↻ Replace — overwrite with import", bg: C.orangeDim, borderColor: C.orange + "33", color: C.orange, onClick: onReplace },
+        { label: "Cancel", bg: C.card, borderColor: C.border, color: C.soft, onClick: function() { setModal(null); } }
+      ]
+    });
+  }
+
+  // ═══════════════════════════════════════════════════
+  // CRUD
+  // ═══════════════════════════════════════════════════
+  function handleAddChain() {
+    if (!chainName.trim()) return;
+    setChains(function(prev) { return prev.concat([{ id: uid(), name: chainName.trim(), stores: [] }]); });
+    setChainName(""); showToast("Chain added"); setView("chains");
+  }
+
+  function handleDeleteChain(chainId) {
+    setChains(function(prev) { return prev.filter(function(c) { return c.id !== chainId; }); });
+    setModal(null); setActiveChain(null); setView("chains"); showToast("Chain deleted");
+  }
+
+  function handleAddStore() {
+    if (!storeName.trim() || !activeChain) return;
+    var ns = { id: uid(), name: storeName.trim(), tasks: [] };
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        return c.id === activeChain.id ? Object.assign({}, c, { stores: c.stores.concat([ns]) }) : c;
+      });
+    });
+    setStoreName(""); showToast("Store added"); setView("stores");
+  }
+
+  function handleDeleteStore(storeId) {
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === activeChain.id) return Object.assign({}, c, { stores: c.stores.filter(function(s) { return s.id !== storeId; }) });
+        return c;
+      });
+    });
+    setModal(null); setActiveStore(null); setView("stores"); showToast("Store deleted");
+  }
+
+  function handleAddTask() {
+    if (!taskDesc.trim() || !activeChain || !activeStore) return;
+    var nt = { id: uid(), description: taskDesc.trim(), priority: taskPriority, done: false, addedAt: todayStr(), completedAt: null };
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === activeChain.id) {
+          return Object.assign({}, c, {
+            stores: c.stores.map(function(s) {
+              return s.id === activeStore.id ? Object.assign({}, s, { tasks: s.tasks.concat([nt]) }) : s;
+            })
+          });
+        }
+        return c;
+      });
+    });
+    clearTaskForm(); showToast("Task added"); setView("tasks");
+  }
+
+  function handleEditTask() {
+    if (!taskDesc.trim() || !editTask) return;
+    var updated = Object.assign({}, editTask, { description: taskDesc.trim(), priority: taskPriority });
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === activeChain.id) {
+          return Object.assign({}, c, {
+            stores: c.stores.map(function(s) {
+              if (s.id === activeStore.id) {
+                return Object.assign({}, s, { tasks: s.tasks.map(function(t) { return t.id === editTask.id ? updated : t; }) });
+              }
+              return s;
+            })
+          });
+        }
+        return c;
+      });
+    });
+    setEditTask(null); clearTaskForm(); showToast("Task updated"); setView("tasks");
+  }
+
+  function toggleTask(taskId) {
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === activeChain.id) {
+          return Object.assign({}, c, {
+            stores: c.stores.map(function(s) {
+              if (s.id === activeStore.id) {
+                return Object.assign({}, s, {
+                  tasks: s.tasks.map(function(t) {
+                    if (t.id === taskId) {
+                      return Object.assign({}, t, { done: !t.done, completedAt: !t.done ? todayStr() : null });
+                    }
+                    return t;
+                  })
+                });
+              }
+              return s;
+            })
+          });
+        }
+        return c;
+      });
+    });
+  }
+
+  function handleDeleteTask(taskId) {
+    setChains(function(prev) {
+      return prev.map(function(c) {
+        if (c.id === activeChain.id) {
+          return Object.assign({}, c, {
+            stores: c.stores.map(function(s) {
+              if (s.id === activeStore.id) return Object.assign({}, s, { tasks: s.tasks.filter(function(t) { return t.id !== taskId; }) });
+              return s;
+            })
+          });
+        }
+        return c;
+      });
+    });
+    setModal(null); showToast("Task deleted");
+  }
+
+  function clearTaskForm() { setTaskDesc(""); setTaskPriority("normal"); }
+
+  function confirmDelete(title, message, onConfirm) {
+    setModal({
+      title: title, titleColor: C.red, message: message,
+      buttons: [
+        { label: "Cancel", bg: C.card, borderColor: C.border, color: C.soft, onClick: function() { setModal(null); } },
+        { label: "Delete", bg: C.redDim, borderColor: C.red + "33", color: C.red, onClick: onConfirm }
+      ]
+    });
+  }
+
+  // ═══════════════════════════════════════════════════
+  // BREADCRUMB
+  // ═══════════════════════════════════════════════════
+  function renderBreadcrumb() {
+    var parts = [];
+    parts.push(React.createElement("span", {
+      key: "root", style: { color: view === "chains" ? C.text : C.cyan, cursor: "pointer" },
+      onClick: function() { setView("chains"); setActiveChain(null); setActiveStore(null); setSearch(""); }
+    }, "Chains"));
+
+    if (activeChain && view !== "chains" && view !== "addChain") {
+      parts.push(React.createElement("span", { key: "s1", style: { color: C.muted, margin: "0 6px" } }, "›"));
+      parts.push(React.createElement("span", {
+        key: "chain", style: { color: view === "stores" ? C.text : C.cyan, cursor: "pointer" },
+        onClick: function() { setView("stores"); setActiveStore(null); setSearch(""); }
+      }, activeChain.name));
+    }
+
+    if (activeStore && (view === "tasks" || view === "addTask" || view === "editTask")) {
+      parts.push(React.createElement("span", { key: "s2", style: { color: C.muted, margin: "0 6px" } }, "›"));
+      parts.push(React.createElement("span", {
+        key: "store", style: { color: view === "tasks" ? C.text : C.cyan, cursor: "pointer" },
+        onClick: function() { setView("tasks"); setSearch(""); }
+      }, "#" + activeStore.name));
+    }
+
+    return React.createElement("div", {
+      style: { fontSize: 12, fontFamily: "'IBM Plex Mono',monospace", padding: "10px 16px 0", display: "flex", flexWrap: "wrap", alignItems: "center" }
+    }, parts);
+  }
+
+  // ═══════════════════════════════════════════════════
+  // CHAINS LIST
+  // ═══════════════════════════════════════════════════
+  function renderChains() {
+    var filtered = chains;
+    if (search.trim()) {
+      var q = search.toLowerCase();
+      filtered = chains.filter(function(c) {
+        if (c.name.toLowerCase().indexOf(q) >= 0) return true;
+        for (var i = 0; i < c.stores.length; i++) {
+          if (c.stores[i].name.toLowerCase().indexOf(q) >= 0) return true;
+          for (var j = 0; j < c.stores[i].tasks.length; j++) {
+            if (c.stores[i].tasks[j].description.toLowerCase().indexOf(q) >= 0) return true;
+          }
+        }
+        return false;
+      });
+    }
+
+    return React.createElement("div", null,
+      // Stats
+      React.createElement("div", {
+        style: { display: "flex", gap: 14, padding: "12px 16px", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }
+      },
+        React.createElement("div", { style: { fontSize: 11, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+          React.createElement("span", { style: { color: C.cyan } }, "■ "), chains.length + " chains"),
+        React.createElement("div", { style: { fontSize: 11, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+          React.createElement("span", { style: { color: C.yellow } }, "● "), totalStores() + " stores"),
+        React.createElement("div", { style: { fontSize: 11, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+          React.createElement("span", { style: { color: C.green } }, "● "), totalActiveTasks() + " active"),
+        totalUrgentTasks() > 0 ? React.createElement("div", { style: { fontSize: 11, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+          React.createElement("span", { style: { color: C.red } }, "▲ "), totalUrgentTasks() + " urgent") : null
+      ),
+
+      // Search
+      React.createElement("div", { style: { padding: "12px 16px 4px" } },
+        React.createElement("input", {
+          type: "text", placeholder: "Search chains, stores, or tasks...",
+          value: search, onChange: function(e) { setSearch(e.target.value); },
+          style: Object.assign({}, S.input, { fontSize: 14, padding: "10px 14px" })
+        })
+      ),
+
+      // Export/Import
+      chains.length > 0 ? React.createElement("div", {
+        style: { display: "flex", gap: 8, padding: "8px 16px" }
+      },
+        React.createElement("button", {
+          style: Object.assign({}, S.toolBtn, { flex: 1, color: C.green, borderColor: C.green + "33", background: C.greenDim }),
+          onClick: exportAll
+        }, "📤 Export All"),
+        React.createElement("button", {
+          style: Object.assign({}, S.toolBtn, { flex: 1, color: C.orange, borderColor: C.orange + "33", background: C.orangeDim }),
+          onClick: triggerImport
+        }, "📥 Import")
+      ) :
+      React.createElement("div", { style: { padding: "8px 16px" } },
+        React.createElement("button", {
+          style: Object.assign({}, S.toolBtn, { color: C.orange, borderColor: C.orange + "33", background: C.orangeDim }),
+          onClick: triggerImport
+        }, "📥 Import from file")
+      ),
+
+      // Cards
+      React.createElement("div", { style: { padding: "4px 0" } },
+        filtered.length === 0 && chains.length === 0 ?
+          React.createElement("div", { style: S.emptyState },
+            React.createElement("div", { style: { fontSize: 40, marginBottom: 12 } }, "📝"),
+            React.createElement("div", { style: { fontSize: 15, fontWeight: 600, color: C.soft, marginBottom: 6 } }, "No chains yet"),
+            React.createElement("div", { style: { fontSize: 13, color: C.muted } }, "Tap + to add Walmart, Cardenas, etc.")
+          ) :
+        filtered.length === 0 ?
+          React.createElement("div", { style: S.emptyState },
+            React.createElement("div", { style: { fontSize: 14, color: C.soft } }, 'No results for "' + search + '"')
+          ) :
+        filtered.map(function(chain) {
+          var sc = chain.stores.length;
+          var ac = chainActiveCount(chain);
+          var uc = chainUrgentCount(chain);
+          return React.createElement("div", {
+            key: chain.id,
+            style: {
+              background: C.card, border: "1px solid " + (uc > 0 ? C.red + "33" : C.border), borderRadius: 10,
+              padding: "14px 16px", margin: "0 16px 8px", cursor: "pointer"
+            },
+            onClick: function() { setActiveChain(chain); setView("stores"); setSearch(""); }
+          },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+              React.createElement("div", { style: { fontSize: 16, fontWeight: 700 } }, chain.name),
+              React.createElement("div", { style: { display: "flex", gap: 6 } },
+                React.createElement("span", { style: S.badge(C.yellow, C.yellowDim) }, sc + (sc === 1 ? " store" : " stores")),
+                ac > 0 ? React.createElement("span", { style: S.badge(C.green, C.greenDim) }, ac + " to-do") : null,
+                uc > 0 ? React.createElement("span", { style: S.badge(C.red, C.redDim) }, uc + " urgent") : null
+              )
+            )
+          );
+        })
+      ),
+
+      React.createElement("button", {
+        style: S.fab, onClick: function() { setChainName(""); setView("addChain"); }
+      }, "+")
+    );
+  }
+
+  // ═══ ADD CHAIN ═══
+  function renderAddChain() {
+    return React.createElement("div", { style: { padding: "12px 16px" } },
+      React.createElement("button", { style: S.backBtn, onClick: function() { setView("chains"); } }, "← Cancel"),
+      React.createElement("h2", { style: { fontSize: 18, fontWeight: 700, margin: "0 0 20px" } }, "Add Chain"),
+      React.createElement("div", { style: { marginBottom: 20 } },
+        React.createElement("label", { style: S.label }, "Chain Name"),
+        React.createElement("input", {
+          type: "text", placeholder: "e.g. Walmart, Cardenas, Target",
+          value: chainName, onChange: function(e) { setChainName(e.target.value); },
+          style: S.input, autoFocus: true,
+          onKeyDown: function(e) { if (e.key === "Enter") handleAddChain(); }
+        })
+      ),
+      React.createElement("button", {
+        style: Object.assign({}, S.primaryBtn, { opacity: chainName.trim() ? 1 : 0.4 }),
+        onClick: handleAddChain
+      }, "Add Chain")
+    );
+  }
+
+  // ═══ STORES LIST ═══
+  function renderStores() {
+    var chain = findChain(activeChain.id);
+    if (!chain) return null;
+    var storesList = chain.stores;
+
+    return React.createElement("div", null,
+      React.createElement("div", { style: { padding: "12px 16px", borderBottom: "1px solid " + C.border } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start" } },
+          React.createElement("div", null,
+            React.createElement("div", { style: { fontSize: 20, fontWeight: 700, marginBottom: 4 } }, chain.name),
+            React.createElement("div", { style: { fontSize: 12, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+              storesList.length + (storesList.length === 1 ? " store" : " stores") + " · " + chainActiveCount(chain) + " active tasks")
+          ),
+          React.createElement("div", { style: { display: "flex", gap: 6 } },
+            React.createElement("button", {
+              style: S.exportSmall,
+              onClick: function(e) { e.stopPropagation(); exportChain(chain.id); }
+            }, "📤"),
+            React.createElement("button", {
+              style: S.deleteSmall,
+              onClick: function() { confirmDelete("Delete " + chain.name + "?", "This deletes all stores and tasks.", function() { handleDeleteChain(chain.id); }); }
+            }, "Delete")
+          )
+        )
+      ),
+
+      React.createElement("div", { style: { padding: "8px 0" } },
+        storesList.length === 0 ?
+          React.createElement("div", { style: S.emptyState },
+            React.createElement("div", { style: { fontSize: 36, marginBottom: 12 } }, "🏪"),
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 600, color: C.soft, marginBottom: 6 } }, "No stores in " + chain.name),
+            React.createElement("div", { style: { fontSize: 13, color: C.muted } }, "Tap + to add a store")
+          ) :
+        storesList.map(function(store) {
+          var ac = countActive(store.tasks);
+          var uc = countUrgent(store.tasks);
+          return React.createElement("div", {
+            key: store.id,
+            style: {
+              background: C.card, border: "1px solid " + (uc > 0 ? C.red + "33" : C.border), borderRadius: 10,
+              padding: "14px 16px", margin: "0 16px 8px", cursor: "pointer"
+            },
+            onClick: function() { setActiveStore(store); setView("tasks"); setShowCompleted(false); }
+          },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+              React.createElement("span", { style: { fontSize: 15, fontWeight: 600 } }, chain.name + " #" + store.name),
+              React.createElement("div", { style: { display: "flex", gap: 6 } },
+                ac > 0 ? React.createElement("span", { style: S.badge(C.green, C.greenDim) }, ac + " to-do") : React.createElement("span", { style: S.badge(C.muted, C.bg) }, "clear"),
+                uc > 0 ? React.createElement("span", { style: S.badge(C.red, C.redDim) }, uc + " urgent") : null
+              )
+            ),
+            // Preview first 2 active tasks
+            ac > 0 ? React.createElement("div", {
+              style: { marginTop: 8, borderTop: "1px solid " + C.border + "44", paddingTop: 8 }
+            },
+              store.tasks.filter(function(t) { return !t.done; }).slice(0, 2).map(function(t) {
+                var pc = PRIORITY[t.priority] || PRIORITY.normal;
+                return React.createElement("div", {
+                  key: t.id,
+                  style: { fontSize: 12, color: C.soft, fontFamily: "'IBM Plex Mono',monospace", marginBottom: 3, display: "flex", gap: 6, alignItems: "flex-start" }
+                },
+                  React.createElement("span", { style: { color: pc.color, flexShrink: 0 } }, t.priority === "urgent" ? "▲" : "›"),
+                  React.createElement("span", null, t.description.length > 40 ? t.description.substr(0, 40) + "..." : t.description)
+                );
+              }),
+              ac > 2 ? React.createElement("div", { style: { fontSize: 11, color: C.muted, marginTop: 2, fontStyle: "italic" } }, "+" + (ac - 2) + " more") : null
+            ) : null
+          );
+        })
+      ),
+
+      React.createElement("button", { style: S.fab, onClick: function() { setStoreName(""); setView("addStore"); } }, "+")
+    );
+  }
+
+  // ═══ ADD STORE ═══
+  function renderAddStore() {
+    var chain = findChain(activeChain.id);
+    return React.createElement("div", { style: { padding: "12px 16px" } },
+      React.createElement("button", { style: S.backBtn, onClick: function() { setView("stores"); } }, "← Cancel"),
+      React.createElement("h2", { style: { fontSize: 18, fontWeight: 700, margin: "0 0 4px" } }, "Add Store"),
+      React.createElement("div", { style: { fontSize: 13, color: C.soft, marginBottom: 20 } }, "Adding to " + (chain ? chain.name : "")),
+      React.createElement("div", { style: { marginBottom: 20 } },
+        React.createElement("label", { style: S.label }, "Store Number / Name"),
+        React.createElement("input", {
+          type: "text", placeholder: "e.g. 26, 1584, East Admin",
+          value: storeName, onChange: function(e) { setStoreName(e.target.value); },
+          style: S.input, autoFocus: true,
+          onKeyDown: function(e) { if (e.key === "Enter") handleAddStore(); }
+        })
+      ),
+      React.createElement("button", {
+        style: Object.assign({}, S.primaryBtn, { opacity: storeName.trim() ? 1 : 0.4 }),
+        onClick: handleAddStore
+      }, "Add Store")
+    );
+  }
+
+  // ═══ TASKS LIST ═══
+  function renderTasks() {
+    var chain = findChain(activeChain.id);
+    var store = chain ? findStore(chain.id, activeStore.id) : null;
+    if (!store) return null;
+
+    var active = store.tasks.filter(function(t) { return !t.done; });
+    var completed = store.tasks.filter(function(t) { return t.done; });
+
+    // Sort: urgent first
+    active.sort(function(a, b) {
+      if (a.priority === "urgent" && b.priority !== "urgent") return -1;
+      if (a.priority !== "urgent" && b.priority === "urgent") return 1;
+      return 0;
+    });
+
+    return React.createElement("div", null,
+      // Header
+      React.createElement("div", { style: { padding: "12px 16px", borderBottom: "1px solid " + C.border } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start" } },
+          React.createElement("div", null,
+            React.createElement("div", { style: { fontSize: 20, fontWeight: 700, marginBottom: 4 } }, chain.name + " #" + store.name),
+            React.createElement("div", { style: { fontSize: 12, color: C.soft, fontFamily: "'IBM Plex Mono',monospace" } },
+              active.length + " active" + (completed.length > 0 ? " · " + completed.length + " done" : ""))
+          ),
+          React.createElement("div", { style: { display: "flex", gap: 6 } },
+            React.createElement("button", {
+              style: S.exportSmall,
+              onClick: function(e) { e.stopPropagation(); exportStore(chain.id, store.id); }
+            }, "📤"),
+            React.createElement("button", {
+              style: S.deleteSmall,
+              onClick: function() { confirmDelete("Delete #" + store.name + "?", "This removes the store and all tasks.", function() { handleDeleteStore(store.id); }); }
+            }, "Delete")
+          )
+        )
+      ),
+
+      // Active tasks
+      React.createElement("div", { style: { padding: "12px 16px" } },
+        active.length === 0 && completed.length === 0 ?
+          React.createElement("div", { style: S.emptyState },
+            React.createElement("div", { style: { fontSize: 36, marginBottom: 12 } }, "✅"),
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 600, color: C.soft, marginBottom: 6 } }, "No tasks yet"),
+            React.createElement("div", { style: { fontSize: 13, color: C.muted } }, "Tap + to add something to do here")
+          ) :
+        active.length === 0 ?
+          React.createElement("div", { style: { textAlign: "center", padding: "30px 0 16px", color: C.green } },
+            React.createElement("div", { style: { fontSize: 28, marginBottom: 6 } }, "✅"),
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 600 } }, "All caught up!")
+          ) :
+        active.map(function(task) {
+          var pc = PRIORITY[task.priority] || PRIORITY.normal;
+          return React.createElement("div", {
+            key: task.id,
+            style: {
+              background: C.card, border: "1px solid " + pc.border, borderRadius: 10,
+              padding: "12px 14px", marginBottom: 8, borderLeft: "3px solid " + pc.color
+            }
+          },
+            React.createElement("div", { style: { display: "flex", alignItems: "flex-start", gap: 10 } },
+              // Checkbox
+              React.createElement("div", {
+                style: {
+                  width: 22, height: 22, borderRadius: 6, border: "2px solid " + C.muted,
+                  flexShrink: 0, marginTop: 1, cursor: "pointer", display: "flex",
+                  alignItems: "center", justifyContent: "center"
+                },
+                onClick: function() { toggleTask(task.id); }
+              }),
+              // Content
+              React.createElement("div", { style: { flex: 1 } },
+                React.createElement("div", { style: { fontSize: 14, fontWeight: 500, lineHeight: 1.5, marginBottom: 4 } }, task.description),
+                React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+                  React.createElement("span", { style: S.badge(pc.color, pc.bg) }, pc.label),
+                  React.createElement("span", { style: { fontSize: 10, color: C.muted, fontFamily: "'IBM Plex Mono',monospace" } }, "Added " + task.addedAt)
+                )
+              ),
+              // Actions
+              React.createElement("div", { style: { display: "flex", gap: 4, flexShrink: 0 } },
+                React.createElement("button", {
+                  style: S.editSmall,
+                  onClick: function() {
+                    setEditTask(task); setTaskDesc(task.description); setTaskPriority(task.priority); setView("editTask");
+                  }
+                }, "Edit"),
+                React.createElement("button", {
+                  style: S.deleteSmall,
+                  onClick: function() { confirmDelete("Delete task?", '"' + task.description + '"', function() { handleDeleteTask(task.id); }); }
+                }, "✕")
+              )
+            )
+          );
+        }),
+
+        // Completed section
+        completed.length > 0 ? React.createElement("div", { style: { marginTop: 20 } },
+          React.createElement("button", {
+            style: {
+              background: "none", border: "none", color: C.soft, fontSize: 13,
+              fontFamily: "'IBM Plex Mono',monospace", fontWeight: 600, cursor: "pointer",
+              padding: "8px 0", display: "flex", alignItems: "center", gap: 6
+            },
+            onClick: function() { setShowCompleted(!showCompleted); }
+          },
+            React.createElement("span", { style: { fontSize: 10, transform: showCompleted ? "rotate(90deg)" : "rotate(0)", display: "inline-block", transition: "transform 0.2s" } }, "▶"),
+            "Completed (" + completed.length + ")"
+          ),
+          showCompleted ? completed.map(function(task) {
+            return React.createElement("div", {
+              key: task.id,
+              style: {
+                background: C.card, border: "1px solid " + C.border, borderRadius: 10,
+                padding: "12px 14px", marginBottom: 6, opacity: 0.6
+              }
+            },
+              React.createElement("div", { style: { display: "flex", alignItems: "flex-start", gap: 10 } },
+                // Checked box
+                React.createElement("div", {
+                  style: {
+                    width: 22, height: 22, borderRadius: 6, border: "2px solid " + C.green,
+                    background: C.greenDim, flexShrink: 0, marginTop: 1, cursor: "pointer",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    fontSize: 12, color: C.green, fontWeight: 700
+                  },
+                  onClick: function() { toggleTask(task.id); }
+                }, "✓"),
+                React.createElement("div", { style: { flex: 1 } },
+                  React.createElement("div", {
+                    style: { fontSize: 14, textDecoration: "line-through", color: C.muted, lineHeight: 1.5, marginBottom: 4 }
+                  }, task.description),
+                  React.createElement("span", {
+                    style: { fontSize: 10, color: C.muted, fontFamily: "'IBM Plex Mono',monospace" }
+                  }, "Done " + (task.completedAt || ""))
+                ),
+                React.createElement("button", {
+                  style: S.deleteSmall,
+                  onClick: function() { confirmDelete("Delete?", '"' + task.description + '"', function() { handleDeleteTask(task.id); }); }
+                }, "✕")
+              )
+            );
+          }) : null
+        ) : null
+      ),
+
+      React.createElement("button", {
+        style: S.fab,
+        onClick: function() { clearTaskForm(); setEditTask(null); setView("addTask"); }
+      }, "+")
+    );
+  }
+
+  // ═══ ADD / EDIT TASK ═══
+  function renderTaskForm() {
+    var isEdit = view === "editTask";
+    var chain = findChain(activeChain.id);
+    var store = chain ? findStore(chain.id, activeStore.id) : null;
+
+    return React.createElement("div", { style: { padding: "12px 16px" } },
+      React.createElement("button", {
+        style: S.backBtn,
+        onClick: function() { setView("tasks"); setEditTask(null); clearTaskForm(); }
+      }, "← Back to " + (chain ? chain.name : "") + " #" + (store ? store.name : "")),
+
+      React.createElement("h2", { style: { fontSize: 18, fontWeight: 700, margin: "0 0 20px" } },
+        isEdit ? "Edit Task" : "Add Task"),
+
+      React.createElement("div", { style: { marginBottom: 16 } },
+        React.createElement("label", { style: S.label }, "What needs to be done? *"),
+        React.createElement("textarea", {
+          placeholder: "e.g. Cover holes for birds, Bring tubing for pump...",
+          value: taskDesc, onChange: function(e) { setTaskDesc(e.target.value); },
+          style: S.textarea, autoFocus: true
+        })
+      ),
+
+      React.createElement("div", { style: { marginBottom: 24 } },
+        React.createElement("label", { style: S.label }, "Priority"),
+        React.createElement("div", { style: { display: "flex", gap: 8 } },
+          ["urgent", "normal"].map(function(p) {
+            var pc = PRIORITY[p];
+            var selected = taskPriority === p;
+            return React.createElement("button", {
+              key: p,
+              style: {
+                flex: 1, padding: "12px", borderRadius: 8, fontSize: 14, fontWeight: 600,
+                cursor: "pointer", fontFamily: "'IBM Plex Sans',sans-serif",
+                background: selected ? pc.bg : C.bg,
+                border: "2px solid " + (selected ? pc.color : C.border),
+                color: selected ? pc.color : C.muted
+              },
+              onClick: function() { setTaskPriority(p); }
+            },
+              (p === "urgent" ? "▲ " : "") + pc.label
+            );
+          })
+        )
+      ),
+
+      React.createElement("button", {
+        style: Object.assign({}, S.primaryBtn, { opacity: taskDesc.trim() ? 1 : 0.4 }),
+        onClick: isEdit ? handleEditTask : handleAddTask
+      }, isEdit ? "Save Changes" : "Add Task")
+    );
+  }
+
+  // ═══ RENDER ═══
+  var content;
+  if (view === "chains") content = renderChains();
+  else if (view === "addChain") content = renderAddChain();
+  else if (view === "stores") content = renderStores();
+  else if (view === "addStore") content = renderAddStore();
+  else if (view === "tasks") content = renderTasks();
+  else if (view === "addTask" || view === "editTask") content = renderTaskForm();
+  else content = renderChains();
+
+  return React.createElement("div", {
+    style: {
+      background: C.bg, minHeight: "100vh", color: C.text,
+      fontFamily: "'IBM Plex Sans',sans-serif", maxWidth: 480,
+      margin: "0 auto", paddingBottom: 80, position: "relative"
+    }
+  },
+    React.createElement("link", {
+      rel: "stylesheet",
+      href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    }),
+    React.createElement("style", null,
+      "@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }" +
+      "* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }" +
+      "input:focus, textarea:focus { border-color: " + C.cyan + " !important; }" +
+      "::-webkit-scrollbar { width: 0; }"
+    ),
+
+    // Hidden file input
+    React.createElement("input", {
+      ref: fileInputRef, type: "file", accept: ".json",
+      style: { display: "none" }, onChange: handleImportFile
+    }),
+
+    // Header
+    React.createElement("div", {
+      style: { padding: "16px 16px 12px", borderBottom: "1px solid " + C.border, position: "sticky", top: 0, background: C.bg, zIndex: 100 }
+    },
+      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+        React.createElement("div", null,
+          React.createElement("h1", {
+            style: { fontSize: 18, fontWeight: 700, fontFamily: "'IBM Plex Mono',monospace", color: C.cyan, margin: 0, letterSpacing: "-0.5px" }
+          }, "Store Tasks"),
+          React.createElement("p", {
+            style: { fontSize: 11, color: C.soft, fontFamily: "'IBM Plex Mono',monospace", margin: "2px 0 0", letterSpacing: "0.5px" }
+          }, "McMillan Water Treatment")
+        ),
+        React.createElement("div", {
+          style: {
+            width: 36, height: 36, borderRadius: "50%", background: C.cyanDim,
+            border: "1px solid " + C.cyan + "33", display: "flex",
+            alignItems: "center", justifyContent: "center", fontSize: 16
+          }
+        }, "📝")
+      )
+    ),
+
+    (view !== "chains" && view !== "addChain") ? renderBreadcrumb() : null,
+    React.createElement("div", { style: { animation: "fadeIn 0.2s ease" } }, content),
+    React.createElement(Toast, { msg: toast }),
+    React.createElement(Modal, { data: modal, onCancel: function() { setModal(null); } })
+  );
+}
+
+
+
+var rootEl = document.getElementById("root");
+var root = ReactDOM.createRoot(rootEl);
+root.render(React.createElement(StoreTaskTracker));
+
+  </script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(function() {});
+    }
+  </script>
+</body>
+</html>
