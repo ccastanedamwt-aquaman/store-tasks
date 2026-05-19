@@ -4,19 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#080808" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Store Tasks — MWT</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📝</text></svg>" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body, #root { height: 100%; background: #080808; }
-    body { font-family: 'IBM Plex Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+    body { font-family: 'IBM Plex Sans', sans-serif; }
   </style>
 </head>
 <body>
@@ -69,6 +65,25 @@ function saveData(data) {
 
 function uid() {
   return "id_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6);
+}
+
+function sortAlpha(a, b) {
+  var an = (a.name || "").toLowerCase();
+  var bn = (b.name || "").toLowerCase();
+  if (an < bn) return -1;
+  if (an > bn) return 1;
+  return 0;
+}
+
+function sortNumeric(a, b) {
+  var an = parseInt(a.name, 10);
+  var bn = parseInt(b.name, 10);
+  var aIsNum = !isNaN(an);
+  var bIsNum = !isNaN(bn);
+  if (aIsNum && bIsNum) return an - bn;
+  if (aIsNum) return -1;
+  if (bIsNum) return 1;
+  return (a.name || "").toLowerCase() < (b.name || "").toLowerCase() ? -1 : 1;
 }
 
 function todayStr() {
@@ -782,7 +797,7 @@ function StoreTaskTracker() {
   // CHAINS LIST
   // ═══════════════════════════════════════════════════
   function renderChains() {
-    var filtered = chains;
+    var filtered = chains.slice().sort(sortAlpha);
     if (search.trim()) {
       var q = search.toLowerCase();
       filtered = chains.filter(function(c) {
@@ -938,7 +953,7 @@ function StoreTaskTracker() {
             React.createElement("div", { style: { fontSize: 14, fontWeight: 600, color: C.soft, marginBottom: 6 } }, "No stores in " + chain.name),
             React.createElement("div", { style: { fontSize: 13, color: C.muted } }, "Tap + to add a store")
           ) :
-        storesList.map(function(store) {
+        storesList.slice().sort(sortNumeric).map(function(store) {
           var ac = countActive(store.tasks);
           var uc = countUrgent(store.tasks);
           return React.createElement("div", {
@@ -1280,10 +1295,6 @@ var root = ReactDOM.createRoot(rootEl);
 root.render(React.createElement(StoreTaskTracker));
 
   </script>
-  <script>
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js").catch(function() {});
-    }
-  </script>
+  <script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(function() {}); }</script>
 </body>
 </html>
